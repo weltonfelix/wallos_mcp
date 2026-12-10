@@ -3,7 +3,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { Config } from './config.js';
 import { WallosClient } from './wallos.js';
-import { createMcp } from './tools.js';
+import { createMcp } from './tools/index.js';
 
 export function createApp(config: Config, client = new WallosClient(config)) {
   const app = express();

@@ -1,6 +1,6 @@
 services:
   wallos:
-    image: bellamy/wallos:5.5.0
+    image: bellamy/wallos:6.1.0
     restart: unless-stopped
     volumes:
       - wallos-db:/var/www/html/db

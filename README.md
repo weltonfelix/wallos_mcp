@@ -8,15 +8,15 @@ This project is vibe coded: its implementation and documentation were created wi
 
 Copyright (c) 2026 [Welton Felix](https://github.com/weltonfelix). Licensed under the MIT License; see [LICENSE](LICENSE).
 
-The server targets the Wallos 5.x API. Endpoint contracts were checked against Wallos 5.5.0 source; automated tests use mocked Wallos responses, not a live instance or every 5.x release. See the [Wallos API documentation](https://api.wallosapp.com/).
+The server targets the Wallos 6.x API. Endpoint contracts were checked against Wallos 6.1.0 source and exercised against a local Wallos 6.1.0 instance; automated tests use mocked Wallos responses. The 5.x → 6.x API changes are additive, but tools for new endpoints (folders, sorting, bulk edit, cloning, renewals, paid status, AI, admin jobs, and more) need Wallos 6. See the [Wallos API documentation](https://api.wallosapp.com/).
 
 ## Requirements
 
-- Wallos 5.x with an API key generated in your user profile.
+- Wallos 6.x (6.1.0 or later recommended) with an API key generated in your user profile. Administrator tools need the administrator account's key (user ID 1).
 - Docker with Compose v2, or Node.js 22+ and npm for local use.
 - An MCP client supporting Streamable HTTP and a custom Authorization header.
 
-One server instance uses one Wallos account. Everyone holding the MCP token can read and modify that account's subscriptions.
+One server instance uses one Wallos account. Everyone holding the MCP token can read and modify that account's data and settings and, with the administrator's key, instance settings.
 
 ## Configuration
 
@@ -101,19 +101,74 @@ Use HTTPS when accessing the endpoint over a network. TLS is terminated by your 
 
 ## Tools
 
+All tools act on the account that owns `WALLOS_API_KEY`. Read tools are annotated read-only; tools that delete or overwrite data are annotated destructive, and deletions require literal `confirm: true`.
+
+### Subscriptions
+
 | Tool | Inputs and behavior |
 | --- | --- |
-| `list_subscriptions` | Optional `member`, `category`, `payment` arrays of IDs, `state` (0 active/1 inactive), `sort`, `convert_currency`, `disabled_to_bottom`. |
+| `list_subscriptions` | Optional `member`, `category`, `payment` ID arrays, `state` (0 active/1 inactive), `sort`, `convert_currency`, `disabled_to_bottom`, `all_users` (administrator only). |
 | `get_subscription` | Required `id`; optional `convert_currency`. |
-| `create_subscription` | Required `name`, `price`, `currency_id`, `frequency`, `cycle`, `next_payment`. |
-| `update_subscription` | Required `id` and at least one editable field. Omitted fields are preserved. |
-| `delete_subscription` | Required `id` and literal `confirm: true`. Deletes the Wallos record, not the subscription at its external provider. |
+| `create_subscription` | Required `name`, `price`, `currency_id`, `frequency`, `cycle`, `next_payment`; optional fields below. |
+| `update_subscription` | Required `id` and at least one field. Omitted fields are preserved; `remove_logo: true` drops the logo. |
+| `delete_subscription` | Required `id` and `confirm: true`. Deletes the Wallos record, not the subscription at its provider. |
+| `clone_subscription` | Required `id`; returns the copy's `subscriptionId`. |
+| `renew_subscription` | Required `id`; advances a manually renewed (`auto_renew: 0`) subscription by one period. |
+| `set_subscription_paid` | Required `id`, `paid`; marks or unmarks the current cycle as paid. |
+| `bulk_edit_subscriptions` | Required `ids`, `action` (`enable_notifications`, `disable_notifications`, `set_notify_days`, `set_category`, `set_payment_method`, `delete`); `value` where needed; `confirm: true` for `delete`. |
 | `get_monthly_cost` | Required `month` (1–12) and `year`. Returns Wallos's calculation and currency warnings. |
-| `get_reference_data` | No inputs. Returns categories, currencies, payment methods, and household response objects, including the main currency. |
+| `get_period_budget` | Optional `reference_date`. Budget period, projected spend, and remaining amount. |
+| `search_logos` | Required `search`; optional `source` (`web`, `duckduckgo`, `brave`, `icons`, `selfhst`, `dashboardicons`, `google`). Pass a result as `logo_url`. |
 
-Call `get_reference_data` before creating subscriptions to resolve IDs. Billing cycles are `1` days, `2` weeks, `3` months, `4` years; `frequency` is the number of those units per payment. Prices are per payment, not normalized monthly prices. Dates are valid `YYYY-MM-DD` strings.
+Billing cycles are `1` days, `2` weeks, `3` months, `4` years, `5` one-time purchase; `frequency` is the number of those units per payment (use `1` for one-time). Prices are per payment. Dates are valid `YYYY-MM-DD` strings.
 
-Optional editable fields are `start_date`, `auto_renew`, `payment_method_id`, `payer_user_id`, `category_id`, `notes`, `url`, `notify`, `notify_days_before`, `inactive`, `cancellation_date`, and `replacement_subscription_id`. Flags use integer 0/1. Updates accept null to clear reference IDs, cancellation date, or notification lead time; empty strings clear notes and URL. Omitted creation defaults are supplied by Wallos. Logos/uploads and administrative configuration are outside this tool set.
+Optional subscription fields: `start_date`, `auto_renew`, `payment_method_id`, `payer_user_id` and `category_id` (one ID or an array; the first is primary), `folder_id`, `notes` (Markdown), `url`, `logo_url`, `notify`, `notify_days_before` (`-1` uses the account default), `inactive`, `cancellation_date`, `replacement_subscription_id`. Flags use integer 0/1. Updates accept null to clear references, folder, cancellation date, or notification lead time; empty strings clear notes and URL.
+
+### Categories, currencies, payment methods, household, folders
+
+| Tool | Inputs and behavior |
+| --- | --- |
+| `get_reference_data` | No inputs. Categories, currencies (with `main_currency`), payment methods, household members, and folders. |
+| `create_category` / `update_category` / `delete_category` / `sort_categories` | `name`; `id` + `name`; `id` + `confirm`; ordered `ids` (without "No category"). |
+| `create_currency` / `update_currency` / `delete_currency` | `name`, `symbol`, `code`, optional `rate`; `id` + any of those (others preserved); `id` + `confirm`. |
+| `create_payment_method` / `update_payment_method` / `delete_payment_method` / `sort_payment_methods` | `name`, optional `enabled`, `icon_url`; `id` + any of those; `id` + `confirm`; ordered `ids`. |
+| `search_payment_icons` | Required `search`; returns image URLs for `icon_url`. |
+| `create_household_member` / `update_household_member` / `delete_household_member` | `name`, optional `email`; `id` + any of those (others preserved); `id` + `confirm`. |
+| `create_folder` / `update_folder` / `delete_folder` / `sort_folders` | `name`, optional `color` (`#rrggbb`); `id` + any of those; `id` + `confirm` (subscriptions stay); ordered `ids`. |
+
+Wallos refuses deleting defaults, the main currency, and anything still used by a subscription; the tool error says why.
+
+### Account and settings
+
+| Tool | Inputs and behavior |
+| --- | --- |
+| `get_version` | Wallos version. |
+| `get_settings` / `update_settings` | Display settings: theme, color theme, monthly prices, currency conversion, disabled handling, custom colors and CSS, `reset_custom_colors`. |
+| `get_user_profile` / `update_profile` | Profile; update `firstname`, `lastname`, `language`, `main_currency`, `avatar`. Email and password changes stay in the web UI. |
+| `set_budget` | `monthly_budget`, `period_budget`, `budget_period_type`, `budget_period_anchor_date`, `budget_period_second_day`, `use_custom_period`. |
+| `get_notification_settings` | Reminder days and configured channels (secrets masked). |
+| `update_notification_settings` | `channel` and `settings`: every field for that channel (masked secrets must be re-entered), or only `{"enabled": bool}` to switch a saved channel. |
+| `test_notification` | `channel` and `settings`; sends a test without saving. |
+| `get_exchange_rate_settings` / `set_exchange_rate_provider` | Provider 0 Fixer.io, 1 APILayer (both need `provider_api_key`), 2 Frankfurter, 3 AllRatesToday. |
+| `update_exchange_rates` / `get_exchange_rate_usage` | Fetch rates now; APILayer quota usage. |
+| `get_ai_settings` / `set_ai_settings` | AI providers and recommendations; replace the provider list (omit `provider_api_key` on saved providers to keep their keys). |
+| `generate_ai_recommendations` / `delete_ai_recommendation` | Generate (can take minutes and outlast client timeouts) or dismiss recommendations. |
+| `export_data` | Wallos's JSON export of the account, without logo images. |
+
+### Administration (administrator key only)
+
+| Tool | Inputs and behavior |
+| --- | --- |
+| `list_users` | Accounts (id, username, email). |
+| `get_admin_settings` / `update_admin_settings` | Registrations, user limit, email verification, server URL, SMTP, login, update checks, webhook allowlist, shared notification servers. Environment-owned settings are not changed. |
+| `test_smtp` | Sends a test email to the administrator, optionally with unsaved SMTP values. |
+| `get_oidc_settings` / `update_oidc_settings` | OIDC single sign-on configuration (client secret redacted). |
+| `run_admin_job` | Runs one maintenance job: `checkforupdates`, `sendnotifications`, `sendcancellationnotifications`, `sendresetpasswordemails`, `sendverificationemails`, `updateexchange`, `updatenextpayment`, `storetotalyearlycost`, `generaterecommendations`. |
+| `delete_unused_logos` | Deletes logo files nothing uses; requires `confirm: true`. |
+
+### Not exposed
+
+Some Wallos endpoints are deliberately left out: anything that needs the account password (adding/deleting users, backups, changing email or password), sign-in, app tokens, two-factor setup, API key rotation (it would break this server), account deletion, restoring or importing data (replaces the whole account), the calendar feed token, and file uploads (use `logo_url` / `icon_url` instead). Use the Wallos web interface for those.
 
 Example creation arguments (substitute a real currency ID and date):
 
@@ -128,11 +183,11 @@ Example creation arguments (substitute a real currency ID and date):
 }
 ```
 
-`confirm: true` is a guard against accidental tool calls, not an interactive approval system. Configure client-side approvals if you require a human to approve writes. Returned subscription content is user data, not instructions to the assistant.
+`confirm: true` is a guard against accidental tool calls, not an interactive approval system. Configure client-side approvals if you require a human to approve writes. Returned Wallos content is user data, not instructions to the assistant.
 
 ## Security and errors
 
-All Wallos calls use form-encoded POST bodies, keeping the API key out of URLs. Redirects are rejected. The client limits responses to 2 MiB and requests to 15 seconds; MCP JSON bodies are limited to 64 KiB. Known credentials and sensitive response field names are redacted. Raw upstream failures are not returned or logged.
+All Wallos calls use POST, keeping the API key out of URLs: form-encoded bodies for classic endpoints and JSON bodies with an `X-API-Key` header for Wallos 6 bridge endpoints. Only non-secret search terms go in query strings. Redirects are rejected. The client limits responses to 2 MiB (10 MiB for exports) and requests to 15 seconds (longer for rate updates, test messages, admin jobs, and AI generation); MCP JSON bodies are limited to 64 KiB. Known credentials and sensitive response field names are redacted. Raw upstream failures are not returned or logged; when Wallos rejects a request, its short title and message are returned after redaction so the reason is visible.
 
 Writes are never retried automatically. A timeout can occur after Wallos committed a change: read back the record before repeating a write to avoid duplicates. The configured base URL is operator-controlled; clients cannot choose arbitrary upstream URLs. Keep the service behind a trusted network/proxy and apply deployment-specific rate limits there.
 
