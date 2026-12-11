@@ -19,13 +19,37 @@ export type Kind = 'read' | 'write' | 'destructive';
 export type Run = (args: Record<string, unknown>) => Promise<Record<string, unknown>>;
 export type Register = (name: string, description: string, schema: z.ZodTypeAny, kind: Kind, run: Run) => void;
 
+/**
+ * Returns the object schema under any refine/superRefine wrappers. The MCP SDK publishes an empty
+ * inputSchema for wrapped (ZodEffects) schemas, so clients lose every field type; the object is
+ * advertised instead and the wrapped schema is checked inside the handler.
+ */
+export function objectSchema(schema: z.ZodTypeAny): z.AnyZodObject {
+  let current = schema;
+  while (current instanceof z.ZodEffects) current = current.innerType();
+  if (!(current instanceof z.ZodObject)) throw new TypeError('Tool input schemas must be Zod objects.');
+  return current;
+}
+
+function invalidArguments(error: z.ZodError): CallToolResult {
+  const issues = error.issues.map(issue => (issue.path.length ? `${issue.path.join('.')}: ` : '') + issue.message);
+  return { isError: true, content: [{ type: 'text', text: `Invalid arguments: ${issues.join('; ')}` }] };
+}
+
 export function registrar(server: McpServer): Register {
   return (name, description, schema, kind, run) => {
+    const advertised = objectSchema(schema);
     server.registerTool(name, {
       description,
-      inputSchema: schema as z.AnyZodObject,
+      inputSchema: advertised,
       annotations: { readOnlyHint: kind === 'read', destructiveHint: kind === 'destructive', idempotentHint: kind === 'read', openWorldHint: true },
-    }, async (args: Record<string, unknown>): Promise<CallToolResult> => {
+    }, async (input: Record<string, unknown>): Promise<CallToolResult> => {
+      let args = input;
+      if (advertised !== schema) {
+        const parsed = schema.safeParse(input);
+        if (!parsed.success) return invalidArguments(parsed.error);
+        args = parsed.data as Record<string, unknown>;
+      }
       try {
         const data = await run(args);
         return { content: [{ type: 'text', text: JSON.stringify(data) }], structuredContent: data };

@@ -96,6 +96,20 @@ test('SDK handshake, tool schemas, authentication, and form-encoded operations',
     const tools = (await client.listTools()).tools;
     assert.equal(tools.length, 58);
     assert.equal(new Set(tools.map(tool => tool.name)).size, tools.length);
+    const noArguments = new Set(['get_reference_data', 'get_version', 'get_settings', 'get_user_profile', 'get_notification_settings', 'get_exchange_rate_settings',
+      'update_exchange_rates', 'get_exchange_rate_usage', 'get_ai_settings', 'generate_ai_recommendations', 'export_data', 'list_users', 'get_admin_settings', 'get_oidc_settings']);
+    for (const tool of tools) {
+      const properties = Object.keys(tool.inputSchema.properties ?? {});
+      assert.equal(properties.length === 0, noArguments.has(tool.name), `${tool.name} advertises ${properties.length} properties`);
+    }
+    const propertyType = (toolName: string, property: string) => {
+      const properties = tools.find(tool => tool.name === toolName)?.inputSchema.properties as Record<string, { type?: string; $ref?: string }>;
+      let entry = properties[property];
+      while (entry?.$ref) entry = properties[entry.$ref.replace('#/properties/', '')];
+      return entry?.type;
+    };
+    assert.equal(propertyType('update_subscription', 'id'), 'integer');
+    assert.equal(propertyType('bulk_edit_subscriptions', 'ids'), 'array');
     for (const tool of tools.filter(item => item.name.startsWith('delete_'))) assert.equal(tool.annotations?.destructiveHint, true, tool.name);
     for (const tool of tools.filter(item => /^(get|list)_/.test(item.name))) assert.equal(tool.annotations?.readOnlyHint, true, tool.name);
     await client.callTool({ name: 'list_subscriptions', arguments: { payment: [1, 2], convert_currency: true } });

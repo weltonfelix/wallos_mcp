@@ -6,7 +6,7 @@ import { registerCatalogTools } from './catalog.js';
 import { registerAccountTools } from './account.js';
 import { registerAdminTools } from './admin.js';
 
-export const SERVER_VERSION = '0.1.0';
+export const SERVER_VERSION = '0.1.1';
 
 export function createMcp(client: WallosClient): McpServer {
   const server = new McpServer({ name: 'wallos-mcp', version: SERVER_VERSION }, {
